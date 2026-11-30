@@ -1,13 +1,21 @@
 /* EasyPython Mini App - Duolingo-style JavaScript */
 
-const tg = window.Telegram.WebApp;
-tg.expand();
-tg.ready();
-tg.setHeaderColor('#6366f1');
-tg.setBackgroundColor('#f8fafc');
+// Telegram WebApp: в браузере вне Telegram объект может отсутствовать,
+// поэтому инициализацию оборачиваем в защитные проверки.
+const tg = (window.Telegram && window.Telegram.WebApp) || null;
+if (tg) {
+    try {
+        tg.expand && tg.expand();
+        tg.ready && tg.ready();
+        tg.setHeaderColor && tg.setHeaderColor('#6366f1');
+        tg.setBackgroundColor && tg.setBackgroundColor('#f8fafc');
+    } catch (e) {
+        console.warn('Telegram WebApp init error:', e);
+    }
+}
 
 // Get user ID from Telegram WebApp
-const userId = tg.initDataUnsafe?.user?.id || 1;
+const userId = (tg && tg.initDataUnsafe && tg.initDataUnsafe.user && tg.initDataUnsafe.user.id) || 1;
 
 // DOM elements
 const streakChip = document.getElementById('streak-chip');
@@ -36,6 +44,7 @@ const checkBtn = document.getElementById('check-btn');
 const resultMessage = document.getElementById('result-message');
 const prevLessonBtn = document.getElementById('prev-lesson-btn');
 const nextLessonBtn = document.getElementById('next-lesson-btn');
+const refreshBtn = document.getElementById('refresh-btn');
 
 // State management
 let lessons = [];
@@ -61,11 +70,14 @@ async function loadLessons() {
         lessons = await resp.json();
     } catch (e) {
         lessons = [];
-        for (let i = 1; i <= 17; i++) {
+        for (let i = 1; i <= 20; i++) {
             lessons.push({ id: i, title: `Урок ${i}`, lesson_type: 'theory', completed: false });
         }
     }
     renderLessons();
+    // Обновляем счётчик «N уроков» и полосу прогресса курса
+    // (на первом вызове updateStats() список уроков ещё пуст).
+    updateStats();
 }
 
 // Update stats display
@@ -74,7 +86,7 @@ function updateStats() {
     if (xpValue) xpValue.textContent = currentProgress.xp;
     if (streakChip) streakChip.textContent = `🔥 ${currentProgress.streak}`;
     if (doneCount) doneCount.textContent = currentProgress.completed.length;
-    if (totalCount) totalCount.textContent = lessons.length || 17;
+    if (totalCount) totalCount.textContent = lessons.length || 20;
 
     // XP progress bar (next level at 100 XP per level)
     const levelXp = currentProgress.xp % 100;
@@ -336,11 +348,16 @@ async function checkAnswer() {
         const result = await resp.json();
 
         if (result.correct) {
-            if (!currentProgress.completed.includes(currentLessonId)) {
-                currentProgress.completed.push(currentLessonId);
-                currentProgress.xp += 10;
-                currentProgress.level = Math.floor(currentProgress.xp / 100) + 1;
-                currentProgress.streak = (currentProgress.streak || 0) + 1;
+            // Прогресс (completed/xp/level/streak) уже сохранён сервером.
+            // Перечитываем его, чтобы UI не расходился с базой.
+            try {
+                const pr = await fetch(`/progress?user_id=${userId}`);
+                currentProgress = await pr.json();
+            } catch (e) {
+                // Если перечитать не удалось — просто отмечаем урок локально
+                if (!currentProgress.completed.includes(currentLessonId)) {
+                    currentProgress.completed.push(currentLessonId);
+                }
             }
 
             updateStats();
@@ -351,17 +368,6 @@ async function checkAnswer() {
             showXPAward('+10 XP');
 
             if (resultMessage) resultMessage.innerHTML = '<div class="success-box">✅ Верно! +10 XP</div>';
-
-            // Save progress
-            try {
-                await fetch(`/save-progress`, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify(currentProgress)
-                });
-            } catch (e) {
-                console.error('Save progress error:', e);
-            }
 
             // Enable next lesson
             if (nextLessonBtn) nextLessonBtn.hidden = isCompletedOrLocked(currentLessonId + 1);
@@ -382,19 +388,6 @@ function showXPAward(text) {
     award.id = 'xp-award';
     award.className = 'xp-award';
     award.textContent = text;
-    award.style.position = 'fixed';
-    award.style.top = '50%';
-    award.style.left = '50%';
-    award.style.transform = 'translate(-50%, -50%)';
-    award.style.background = 'rgba(88, 204, 2, 0.95)';
-    award.style.color = '#fff';
-    award.style.padding = '16px 32px';
-    award.style.borderRadius = '24px';
-    award.style.fontSize = '1.5rem';
-    award.style.fontWeight = '800';
-    award.style.zIndex = '1000';
-    award.style.boxShadow = '0 8px 32px rgba(0,0,0,0.3)';
-    award.style.animation = 'floatUp 1.5s ease-out forwards';
     document.body.appendChild(award);
 
     setTimeout(() => {
@@ -405,6 +398,7 @@ function showXPAward(text) {
 // Event listeners
 if (backBtn) backBtn.addEventListener('click', closeLesson);
 if (checkBtn) checkBtn.addEventListener('click', checkAnswer);
+if (refreshBtn) refreshBtn.addEventListener('click', () => loadProgress());
 if (prevLessonBtn) {
     prevLessonBtn.addEventListener('click', () => {
         if (currentLessonId > 1) openLesson(currentLessonId - 1);
@@ -419,16 +413,3 @@ if (nextLessonBtn) {
 
 // Initialize
 loadProgress();
-
-// Add floatUp animation if not present
-if (!document.getElementById('float-up-style')) {
-    const style = document.createElement('style');
-    style.id = 'float-up-style';
-    style.textContent = `
-        @keyframes floatUp {
-            0% { transform: translate(-50%, -50%) scale(1); opacity: 1; }
-            100% { transform: translate(-50%, -120%) scale(1.2); opacity: 0; }
-        }
-    `;
-    document.head.appendChild(style);
-}

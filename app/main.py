@@ -91,6 +91,8 @@ async def get_lesson_endpoint(lesson_id: int):
         raise HTTPException(status_code=404, detail="Урок не найден")
     
     lesson = LESSONS[lesson_id - 1]
+    # Возвращаем только контент урока. Правильный ответ (correct_answer),
+    # фидбек и квиз не отдаём клиенту — иначе ответы можно подсмотреть в сетевом трафике.
     return {
         "id": lesson.id,
         "title": lesson.title,
@@ -98,10 +100,6 @@ async def get_lesson_endpoint(lesson_id: int):
         "theory": lesson.theory,
         "exercise": lesson.exercise,
         "hint": lesson.hint,
-        "correct_answer": lesson.correct_answer,
-        "correct_feedback": lesson.correct_feedback,
-        "wrong_feedback": lesson.wrong_feedback,
-        "quiz": lesson.quiz
     }
 
 @app.post("/check/{lesson_id}", response_class=JSONResponse)
@@ -119,7 +117,8 @@ async def check_lesson_answer(lesson_id: int, payload: Dict):
         db.log_attempt(user_id, lesson_id, answer, is_correct)
         if is_correct:
             db.mark_completed(user_id, lesson_id, points=10)
-        # Получаем обновлённый прогресс (создаём ученика при необходимости)
+            db.record_streak(user_id)
+        # Получаем обновлённый прогресс
         student = db.get_or_create(user_id, None, None)
         xp = student.get("xp", 0)
         level = student.get("level", 1)
@@ -146,6 +145,8 @@ async def save_progress(payload: Dict):
     level = payload.get("level", 1)
     streak = payload.get("streak", 0)
     
+    # Гарантируем, что ученик существует, иначе UPDATE молча ничего не сохранит
+    db.get_or_create(user_id, None, None)
     conn = db._connect()
     cur = conn.cursor()
     cur.execute(

@@ -52,12 +52,14 @@ class TestDatabaseMarkCompleted:
         assert student["xp"] == 10
 
     def test_mark_completed_nonexistent_user_no_crash(self, db):
-        """mark_completed on a non-existent user should not crash (bug: no rows updated)."""
-        # Bug: mark_completed does UPDATE which affects 0 rows if user doesn't exist.
-        # It doesn't raise an exception, but silently does nothing.
+        """mark_completed on a non-existent user should not crash and now
+        auto-creates the student so progress is not silently lost."""
+        # Previously mark_completed did an UPDATE affecting 0 rows when the
+        # user didn't exist — silently dropping progress. Now it creates
+        # the student first.
         db.mark_completed(999, 1)
         completed = db.completed_ids(999)
-        assert completed == []
+        assert completed == [1]
 
 
 class TestDatabaseCompletedIds:

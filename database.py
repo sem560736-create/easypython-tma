@@ -40,6 +40,7 @@ class Database:
                 level          INTEGER DEFAULT 1,
                 score          INTEGER DEFAULT 0,
                 streak         INTEGER DEFAULT 0,
+                streak_date    TEXT,
                 created_at     TEXT,
                 last_activity  TEXT
             )
@@ -81,13 +82,15 @@ class Database:
             """
         )
 
-        # Миграция: добавляем колонки xp, level если их нет
+        # Миграция: добавляем колонки xp, level, streak_date если их нет
         cur.execute("PRAGMA table_info(students)")
         columns = {row["name"] for row in cur.fetchall()}
         if "xp" not in columns:
             cur.execute("ALTER TABLE students ADD COLUMN xp INTEGER DEFAULT 0")
         if "level" not in columns:
             cur.execute("ALTER TABLE students ADD COLUMN level INTEGER DEFAULT 1")
+        if "streak_date" not in columns:
+            cur.execute("ALTER TABLE students ADD COLUMN streak_date TEXT")
 
         conn.commit()
         # Соединение не закрываем — будем переиспользовать его
@@ -165,6 +168,10 @@ class Database:
         return [int(x) for x in raw.split(",") if x.strip().isdigit()]
 
     def mark_completed(self, user_id: int, lesson_id: int, points: int = 10) -> None:
+        # Гарантируем, что ученик существует, иначе UPDATE не затронет ни одной
+        # строки и прогресс молча потеряется (баг: ответ «верный», а очки не копятся).
+        student = self.get_or_create(user_id, None, None)
+
         completed = self.completed_ids(user_id)
         if lesson_id in completed:
             return
@@ -172,21 +179,57 @@ class Database:
         completed.append(lesson_id)
         completed.sort()
 
+        new_xp = (student.get("xp") or 0) + points
+        new_level = new_xp // 100 + 1
+
         conn = self._connect()
         cur = conn.cursor()
-        # score и xp растут вместе, чтобы и прогресс, и очки отражались реальные
+        # score и xp растут вместе, а level пересчитывается из накопленного xp
         cur.execute(
-            "UPDATE students SET score = score + ?, xp = xp + ?, completed = ?, last_activity = ? "
-            "WHERE user_id = ?",
+            "UPDATE students SET score = score + ?, xp = xp + ?, level = ?, "
+            "completed = ?, last_activity = ? WHERE user_id = ?",
             (
                 points,
                 points,
+                new_level,
                 ",".join(str(x) for x in completed),
                 datetime.now().isoformat(timespec="seconds"),
                 user_id,
             ),
         )
         conn.commit()
+
+    def record_streak(self, user_id: int) -> int:
+        """Защищает ежедневную серию (streak): +1 только один раз в день.
+
+        Возвращает актуальное значение streak.
+        """
+        from datetime import date, timedelta
+
+        student = self.get_or_create(user_id, None, None)
+        today = date.today()
+        today_iso = today.isoformat()
+        prev_date = student.get("streak_date")
+
+        streak = student.get("streak") or 0
+
+        if prev_date == today_iso:
+            # Сегодня уже засчитано — не увеличиваем
+            return streak
+
+        if prev_date == (today - timedelta(days=1)).isoformat():
+            streak += 1
+        else:
+            streak = 1
+
+        conn = self._connect()
+        cur = conn.cursor()
+        cur.execute(
+            "UPDATE students SET streak = ?, streak_date = ? WHERE user_id = ?",
+            (streak, today_iso, user_id),
+        )
+        conn.commit()
+        return streak
 
     def log_attempt(self, user_id: int, lesson_id: int,
                     answer: str, is_correct: bool) -> None:
