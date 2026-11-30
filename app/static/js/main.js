@@ -3,8 +3,8 @@
 const tg = window.Telegram.WebApp;
 tg.expand();
 tg.ready();
-tg.setHeaderColor('#4caf50');
-tg.setBackgroundColor('#f5f7fa');
+tg.setHeaderColor('#6366f1');
+tg.setBackgroundColor('#f8fafc');
 
 // Get user ID from Telegram WebApp
 const userId = tg.initDataUnsafe?.user?.id || 1;
@@ -177,7 +177,10 @@ function getLessonDesc(id) {
         14: 'Внешние библиотеки',
         15: 'Проект: калькулятор',
         16: 'Проект: трекер привычек',
-        17: 'Итоги и ресурсы'
+        17: 'Итоги и ресурсы',
+        18: 'Работа с API и запросами',
+        19: 'Виртуальные окружения и pip',
+        20: 'Отладка кода и поиск ошибок'
     };
     return descs[id] || 'Python урок';
 }
@@ -402,6 +405,17 @@ function showXPAward(text) {
 // Event listeners
 if (backBtn) backBtn.addEventListener('click', closeLesson);
 if (checkBtn) checkBtn.addEventListener('click', checkAnswer);
+if (prevLessonBtn) {
+    prevLessonBtn.addEventListener('click', () => {
+        if (currentLessonId > 1) openLesson(currentLessonId - 1);
+    });
+}
+if (nextLessonBtn) {
+    nextLessonBtn.addEventListener('click', () => {
+        const nextId = currentLessonId + 1;
+        openLesson(nextId);
+    });
+}
 
 // Initialize
 loadProgress();
